@@ -1,0 +1,58 @@
+:root {
+  font-family: Arial, 'Noto Sans Arabic', sans-serif;
+  color: #e8edf5;
+  background: #10141a;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  color-scheme: dark;
+  --page: #10141a;
+  --surface: #171d25;
+  --surface-raised: #1d2530;
+  --surface-hover: #202a36;
+  --border: #29323e;
+  --border-subtle: #222b35;
+  --text: #e8edf5;
+  --muted: #8d98a8;
+  --dim: #657183;
+  --blue: #70a7ff;
+  --orange: #e89a57;
+  --green: #6bc6a0;
+  --purple: #a895f0;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  color: #202a37;
+  background: #f3f5f8;
+  --page: #f3f5f8;
+  --surface: #ffffff;
+  --surface-raised: #f6f8fb;
+  --surface-hover: #eef2f7;
+  --border: #dce2e9;
+  --border-subtle: #e7ebf0;
+  --text: #202a37;
+  --muted: #687485;
+  --dim: #8792a0;
+  --blue: #3976cb;
+  --orange: #bf6d29;
+  --green: #26865f;
+  --purple: #7259c4;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-width: 360px;
+  min-height: 100vh;
+  background: var(--page);
+}
+
+button, input, select { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+::selection { color: #fff; background: #3269ae; }
