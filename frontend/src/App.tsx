@@ -1,35 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { calculateQuantity, roundQuantity, type MeasurementKind, type QuantityResult } from './domain/quantity'
+import { calculateQuantity, roundQuantity, type MeasurementKind } from './domain/quantity'
+import { parseWorkspace, type Project, type QuantityRecord, type Workspace } from './domain/workspace'
 import './App.css'
 
 type Language = 'ar' | 'en'
 type Section = 'overview' | 'projects' | 'takeoff' | 'boq'
-
-interface Project {
-  id: string
-  name: string
-  code: string
-  client: string
-  currency: string
-  createdAt: string
-}
-
-interface QuantityRecord {
-  id: string
-  projectId: string
-  element: string
-  location: string
-  drawingReference: string
-  kind: MeasurementKind
-  parameters: number[]
-  result: QuantityResult
-  createdAt: string
-}
-
-interface Workspace {
-  projects: Project[]
-  quantities: QuantityRecord[]
-}
 
 const storageKey = 'mustafa-qs-workspace-v1'
 
@@ -99,6 +74,15 @@ const copy = {
     noNotifications: 'لا توجد إشعارات معلقة.',
     projectSelected: 'المشروع الحالي',
     localOnly: 'تُحفظ البيانات على هذا الجهاز فقط',
+    backup: 'نسخ احتياطي',
+    restore: 'استعادة',
+    exportDone: 'تم تصدير نسخة احتياطية.',
+    importDone: 'تمت استعادة النسخة الاحتياطية.',
+    invalidBackup: 'ملف النسخة الاحتياطية غير صالح.',
+    deleteProject: 'حذف المشروع',
+    deleteMeasurement: 'حذف القياس',
+    confirmProjectDelete: 'حذف هذا المشروع وجميع قياسات الحصر المرتبطة به؟',
+    confirmMeasurementDelete: 'حذف هذا القياس؟',
     calculationTrace: 'خطوات الحساب',
     inputs: 'المدخلات',
     gross: 'الإجمالي قبل الخصم',
@@ -175,6 +159,15 @@ const copy = {
     noNotifications: 'No pending notifications.',
     projectSelected: 'Current project',
     localOnly: 'Data is stored on this device only',
+    backup: 'Backup',
+    restore: 'Restore',
+    exportDone: 'Backup exported.',
+    importDone: 'Backup restored.',
+    invalidBackup: 'The backup file is invalid.',
+    deleteProject: 'Delete project',
+    deleteMeasurement: 'Delete measurement',
+    confirmProjectDelete: 'Delete this project and all linked measurements?',
+    confirmMeasurementDelete: 'Delete this measurement?',
     calculationTrace: 'Calculation steps',
     inputs: 'Inputs',
     gross: 'Gross quantity',
@@ -192,18 +185,11 @@ function readWorkspace(): Workspace {
   const saved = window.localStorage.getItem(storageKey)
   if (!saved) return { projects: [], quantities: [] }
 
-  const parsed: unknown = JSON.parse(saved)
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    !('projects' in parsed) ||
-    !Array.isArray(parsed.projects) ||
-    !('quantities' in parsed) ||
-    !Array.isArray(parsed.quantities)
-  ) {
+  try {
+    return parseWorkspace(JSON.parse(saved))
+  } catch {
     throw new Error('Saved workspace data is invalid. Export or clear the local browser storage to continue.')
   }
-  return parsed as Workspace
 }
 
 function formatNumber(value: number, language: Language) {
@@ -224,6 +210,8 @@ function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [search, setSearch] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
+  const importRef = useRef<HTMLInputElement>(null)
+  const [workspaceNotice, setWorkspaceNotice] = useState('')
   const [error, setError] = useState('')
   const [projectForm, setProjectForm] = useState({ name: '', code: '', client: '', currency: 'IQD' })
   const [measurementForm, setMeasurementForm] = useState({
@@ -377,6 +365,45 @@ function App() {
     setMeasurementDialog(true)
   }
 
+  function exportWorkspace() {
+    const blob = new Blob([JSON.stringify(workspace, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `mustafa-qs-backup-${new Date().toISOString().slice(0, 10)}.json`
+    anchor.click()
+    URL.revokeObjectURL(url)
+    setWorkspaceNotice(t.exportDone)
+  }
+
+  async function importWorkspace(file: File) {
+    try {
+      const restored = parseWorkspace(JSON.parse(await file.text()))
+      setWorkspace(restored)
+      setActiveProjectId(restored.projects[0]?.id ?? '')
+      setWorkspaceNotice(t.importDone)
+    } catch {
+      setWorkspaceNotice(t.invalidBackup)
+    }
+  }
+
+  function deleteProject(projectId: string) {
+    if (!window.confirm(t.confirmProjectDelete)) return
+    setWorkspace((current) => ({
+      projects: current.projects.filter((project) => project.id !== projectId),
+      quantities: current.quantities.filter((item) => item.projectId !== projectId),
+    }))
+    setActiveProjectId((current) => current === projectId ? workspace.projects.find((project) => project.id !== projectId)?.id ?? '' : current)
+  }
+
+  function deleteMeasurement(recordId: string) {
+    if (!window.confirm(t.confirmMeasurementDelete)) return
+    setWorkspace((current) => ({
+      ...current,
+      quantities: current.quantities.filter((item) => item.id !== recordId),
+    }))
+  }
+
   return (
     <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`} dir={language === 'ar' ? 'rtl' : 'ltr'}>
       <aside className="sidebar">
@@ -435,10 +462,19 @@ function App() {
               <p>{section === 'overview' ? t.phaseNote : section === 'takeoff' ? t.quantityHint : section === 'boq' ? t.boqHint : t.workspace}</p>
             </div>
             <div className="heading-actions">
+              <button className="button button-secondary" onClick={exportWorkspace}><span>⇩</span>{t.backup}</button>
+              <button className="button button-secondary" onClick={() => importRef.current?.click()}><span>⇧</span>{t.restore}</button>
+              <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void importWorkspace(file)
+                event.target.value = ''
+              }} />
               <button className="button button-secondary" onClick={() => { setError(''); setProjectDialog(true) }}><span>＋</span>{t.newProject}</button>
               <button className="button button-primary" onClick={openMeasurement}><span>＋</span>{t.newMeasurement}</button>
             </div>
           </div>
+
+          {workspaceNotice && <div className="workspace-notice" role="status">{workspaceNotice}<button onClick={() => setWorkspaceNotice('')} aria-label="Close">×</button></div>}
 
           {!activeProject && section !== 'projects' ? (
             <section className="empty-project panel">
@@ -460,7 +496,7 @@ function App() {
               <section className="overview-grid">
                 <div className="panel recent-panel">
                   <div className="panel-heading"><div><h2>{t.quantityTitle}</h2><p>{activeProject?.name ?? t.emptyMeasures}</p></div><button className="text-button" onClick={() => setSection('takeoff')}>{language === 'ar' ? 'عرض السجل' : 'View register'} <span>↗</span></button></div>
-                  {projectQuantities.length ? <QuantityTable rows={filteredQuantities.slice(0, 5)} language={language} t={t} empty={!filteredQuantities.length} /> : <InlineEmpty message={t.emptyMeasuresHint} />}
+                  {projectQuantities.length ? <QuantityTable rows={filteredQuantities.slice(0, 5)} language={language} t={t} empty={!filteredQuantities.length} onDelete={deleteMeasurement} /> : <InlineEmpty message={t.emptyMeasuresHint} />}
                 </div>
                 <div className="panel project-panel">
                   <div className="panel-heading"><div><h2>{language === 'ar' ? 'ملخص المشروع' : 'Project snapshot'}</h2><p>{language === 'ar' ? 'البيانات الحالية' : 'Current workspace data'}</p></div><span className="panel-icon">⌂</span></div>
@@ -480,7 +516,7 @@ function App() {
               <div className="panel-heading"><div><h2>{t.projectRegister}</h2><p>{workspace.projects.length} {t.projectCount}</p></div><button className="button button-primary button-small" onClick={() => setProjectDialog(true)}>＋ {t.addProject}</button></div>
               {workspace.projects.length ? (
                 <div className="table-scroll"><table><thead><tr><th>{t.projectName}</th><th>{t.projectCode}</th><th>{t.client}</th><th>{t.currency}</th><th>{t.created}</th><th>{t.actions}</th></tr></thead><tbody>
-                  {workspace.projects.map((project) => <tr key={project.id} className={project.id === activeProjectId ? 'active-row' : ''}><td><button className="project-name-link" onClick={() => { setActiveProjectId(project.id); setSection('overview') }}>{project.name}</button></td><td><span className="code-pill">{project.code}</span></td><td>{project.client || '—'}</td><td>{project.currency}</td><td>{new Date(project.createdAt).toLocaleDateString(language === 'ar' ? 'ar-IQ' : 'en-US')}</td><td><button className="select-link" onClick={() => setActiveProjectId(project.id)}>{project.id === activeProjectId ? (language === 'ar' ? 'محدد' : 'Selected') : (language === 'ar' ? 'تحديد' : 'Select')}</button></td></tr>)}
+                  {workspace.projects.map((project) => <tr key={project.id} className={project.id === activeProjectId ? 'active-row' : ''}><td><button className="project-name-link" onClick={() => { setActiveProjectId(project.id); setSection('overview') }}>{project.name}</button></td><td><span className="code-pill">{project.code}</span></td><td>{project.client || '—'}</td><td>{project.currency}</td><td>{new Date(project.createdAt).toLocaleDateString(language === 'ar' ? 'ar-IQ' : 'en-US')}</td><td><button className="select-link" onClick={() => setActiveProjectId(project.id)}>{project.id === activeProjectId ? (language === 'ar' ? 'محدد' : 'Selected') : (language === 'ar' ? 'تحديد' : 'Select')}</button>{' '}<button className="danger-link" onClick={() => deleteProject(project.id)}>{t.deleteProject}</button></td></tr>)}
                 </tbody></table></div>
               ) : <InlineEmpty message={t.noProjectHint} />}
             </section>
@@ -489,7 +525,7 @@ function App() {
           ) : section === 'takeoff' ? (
             <section className="panel table-panel">
               <div className="panel-heading"><div><h2>{t.quantityTitle}</h2><p>{projectQuantities.length} {t.records} · {activeProject.name}</p></div><button className="button button-primary button-small" onClick={openMeasurement}>＋ {t.addMeasurement}</button></div>
-              {projectQuantities.length ? <QuantityTable rows={filteredQuantities} language={language} t={t} empty={!filteredQuantities.length} /> : <InlineEmpty message={t.emptyMeasuresHint} />}
+              {projectQuantities.length ? <QuantityTable rows={filteredQuantities} language={language} t={t} empty={!filteredQuantities.length} onDelete={deleteMeasurement} /> : <InlineEmpty message={t.emptyMeasuresHint} />}
             </section>
           ) : (
             <section className="panel table-panel">
@@ -538,10 +574,10 @@ function MetricCard({ label, value, unit, icon, accent, detail }: { label: strin
   return <article className="metric-card panel"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${accent}`}>{icon}</span></div><div className="metric-value">{value}{unit && <small>{unit}</small>}</div><div className="metric-detail">{detail}</div><div className={`metric-baseline ${accent}`} /></article>
 }
 
-function QuantityTable({ rows, language, t, empty }: { rows: QuantityRecord[]; language: Language; t: (typeof copy)[Language]; empty: boolean }) {
+function QuantityTable({ rows, language, t, empty, onDelete }: { rows: QuantityRecord[]; language: Language; t: (typeof copy)[Language]; empty: boolean; onDelete: (recordId: string) => void }) {
   if (empty) return <InlineEmpty message={t.filterEmpty} />
-  return <div className="table-scroll"><table><thead><tr><th>{t.element}</th><th>{t.location}</th><th>{t.quantity}</th><th>{t.formula}</th><th>{t.date}</th></tr></thead><tbody>
-    {rows.map((item) => <tr key={item.id}><td><strong className="table-strong">{item.element}</strong><small className="table-sub">{item.drawingReference || (language === 'ar' ? 'بدون مرجع مخطط' : 'No drawing reference')}</small><details className="calculation-details"><summary>{t.calculationTrace}</summary><div><span>{t.inputs}: {item.parameters.join(' × ')}</span>{item.result.steps.map((step) => <span key={step}>{step}</span>)}</div></details></td><td>{item.location || '—'}</td><td className="number-cell">{formatNumber(item.result.final, language)} <span className="unit-pill">{item.result.unit}</span></td><td className="formula-cell">{item.result.formula}</td><td>{new Date(item.createdAt).toLocaleDateString(language === 'ar' ? 'ar-IQ' : 'en-US')}</td></tr>)}
+  return <div className="table-scroll"><table><thead><tr><th>{t.element}</th><th>{t.location}</th><th>{t.quantity}</th><th>{t.formula}</th><th>{t.date}</th><th>{t.actions}</th></tr></thead><tbody>
+    {rows.map((item) => <tr key={item.id}><td><strong className="table-strong">{item.element}</strong><small className="table-sub">{item.drawingReference || (language === 'ar' ? 'بدون مرجع مخطط' : 'No drawing reference')}</small><details className="calculation-details"><summary>{t.calculationTrace}</summary><div><span>{t.inputs}: {item.parameters.join(' × ')}</span>{item.result.steps.map((step) => <span key={step}>{step}</span>)}</div></details></td><td>{item.location || '—'}</td><td className="number-cell">{formatNumber(item.result.final, language)} <span className="unit-pill">{item.result.unit}</span></td><td className="formula-cell">{item.result.formula}</td><td>{new Date(item.createdAt).toLocaleDateString(language === 'ar' ? 'ar-IQ' : 'en-US')}</td><td><button className="danger-link" onClick={() => onDelete(item.id)}>{t.deleteMeasurement}</button></td></tr>)}
   </tbody></table></div>
 }
 
